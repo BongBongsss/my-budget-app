@@ -16,6 +16,8 @@
 .trial-legend i { width: 8px; height: 8px; background: #45ac94; border-radius: 50%; }.trial-legend i:nth-of-type(2) { background: #d56b70; margin-left: 5px; }
 .trial-chart-viewport { overflow-x: auto; }
 .trial-scroll-hint { display: none; }
+.trial-month-count-mobile { display: none; }
+.trial-heading p .trial-month-count-desktop, .trial-heading p .trial-month-count-mobile { color: inherit; font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
 .trial-chart { display: flex; gap: 10px; align-items: stretch; min-width: 480px; height: 210px; margin-top: 25px; border-bottom: 1px solid #eef0f5; }
 .trial-chart.is-annual { min-width: 840px; }
 .trial-chart-column { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; align-items: center; color: #9aa2b1; font-size: 11px; }
@@ -37,3 +39,9 @@
 .rp-explorer-detail .trial-detail-heading h3 { margin: 0; color: #4d5570; font-size: 15px; font-weight: 700; }
 .rp-explorer-detail .trial-detail-heading p { margin: 0; color: #9299ad; font-size: 12px; white-space: nowrap; }
 @media (max-width:768px) { .trial-period-nav { margin: 4px 0 20px; }.trial-card { padding: 21px; }.trial-chart { gap: 4px; }.trial-scroll-hint { display: inline; }.trial-change-columns { grid-template-columns: 1fr; gap: 5px; }.trial-explorer-head { grid-template-columns: 1fr; gap: 8px; }.trial-selected-overview { grid-template-columns: minmax(0,1fr) minmax(125px,1fr); }.trial-heading { flex-wrap: wrap; } }
+@media (max-width:768px) {
+  .trial-chart-card.is-monthly .trial-month-count-desktop, .trial-chart-card.is-monthly .trial-chart-column:nth-last-child(n+5), .trial-chart-card.is-monthly .trial-details > div:nth-last-child(n+5), .trial-chart-card.is-monthly .trial-scroll-hint { display: none; }
+  .trial-chart-card.is-monthly .trial-month-count-mobile { display: inline; }
+  .trial-chart-card.is-monthly .trial-chart { min-width: 0; }
+  .trial-chart-card.is-monthly .trial-chart-difference { flex-basis: auto; min-height: 22px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+}
