@@ -124,6 +124,7 @@ export interface Transaction {
   isDuplicate?: boolean;
   isInvalid?: boolean;
   importStatus?: 'new' | 'duplicate' | 'invalid' | 'committed' | 'ignored';
+  duplicateReason?: string;
   invalidReason?: string;
   rowNumber?: number;
   batchId?: string;

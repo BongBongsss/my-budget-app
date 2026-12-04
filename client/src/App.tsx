@@ -451,11 +451,11 @@ function App() {
     fetchData();
   };
 
-  const handleBulkDelete = async (ids: string[]) => {
+  const handleBulkDelete = async (ids: string[], confirmationMessage?: string) => {
     if (userRole !== 'admin') return;
     const itemsToDelete = transactions.filter(t => ids.includes(t.id!));
     if (itemsToDelete.length === 0) return;
-    if (!window.confirm(`${ids.length}개의 항목을 삭제하시겠습니까?`)) return;
+    if (!window.confirm(confirmationMessage || `${ids.length}개의 항목을 삭제하시겠습니까?`)) return;
     const result = await bulkDeleteTransactions(ids);
     showUndoMessage({
       label: `거래 ${itemsToDelete.length}건을 삭제했습니다.`,
@@ -996,9 +996,12 @@ function App() {
                   className="btn btn-danger" 
                   style={{ backgroundColor: '#dc2626', color: 'white', border: 'none', padding: '8px 16px', borderRadius: '6px', fontWeight: '500' }}
                   onClick={() => {
-                    if (window.confirm('표시된 모든 내역을 삭제하시겠습니까?')) {
-                      handleBulkDelete(filteredTransactions.map(t => t.id!));
-                    }
+                    const periodLabel = chartFilter?.monthKey || approvalPeriodLabel;
+                    const memberLabel = memberFilter === 'all' ? '전체 구성원' : memberFilter;
+                    const statusLabel = activeTab === 'new' ? '신규' : activeTab === 'duplicate' ? '중복' : '무효';
+                    const chartLabel = chartFilter ? `\n차트 필터: ${chartFilter.group} (${chartFilter.type === 'income' ? '수입' : '지출'})` : '';
+                    const message = `${periodLabel} · ${memberLabel} · ${statusLabel} ${filteredTransactions.length}건을 삭제하시겠습니까?${chartLabel}\n\n목록의 검색·분류·요청 필터와 페이지 구분은 삭제 범위에 적용되지 않습니다.`;
+                    handleBulkDelete(filteredTransactions.map(t => t.id!), message);
                   }}
                 >
                   모두 삭제

@@ -5,6 +5,7 @@ import { Prisma, Transaction } from '@prisma/client';
 import { AuditActor, buildAuditLogData } from './auditLogService';
 import { ParsedImportRow } from './importService';
 import { getReviewSummaries } from './reviewRequestService';
+import { AMBIGUOUS_DUPLICATE_REASON, originalImportKey } from './importDuplicateMatching';
 
 type DuplicateComparable = Pick<Transaction, 'date' | 'time' | 'type' | 'vendor' | 'amount' | 'source'>;
 
@@ -30,6 +31,42 @@ const buildDuplicateKey = (tx: Partial<DuplicateComparable>) => {
     normalizeAmount(tx.amount),
     normalizeText(tx.source),
   ].join('|');
+};
+
+type ExistingForMatch = Partial<DuplicateComparable> & { id?: string };
+type OriginalForMatch = { transactionId: string | null; rawData: unknown };
+
+const createDuplicateClassifier = (verified: ExistingForMatch[], originals: OriginalForMatch[]) => {
+  const originalByTransaction = new Map<string, string>();
+  for (const row of originals) {
+    const key = originalImportKey(row.rawData);
+    if (row.transactionId && key && !originalByTransaction.has(row.transactionId)) originalByTransaction.set(row.transactionId, key);
+  }
+  const remainingOriginal = new Map<string, number>();
+  const remainingLegacy = new Map<string, number>();
+  for (const item of verified) {
+    const key = item.id ? originalByTransaction.get(item.id) : undefined;
+    const map = key ? remainingOriginal : remainingLegacy;
+    const matchKey = key || buildDuplicateKey(item);
+    map.set(matchKey, (map.get(matchKey) || 0) + 1);
+  }
+  const originalKeys = new Set(remainingOriginal.keys());
+  const legacyKeys = new Set(remainingLegacy.keys());
+  return (raw: unknown, current: Partial<DuplicateComparable>) => {
+    const key = originalImportKey(raw);
+    if (key && originalKeys.has(key)) {
+      const remaining = remainingOriginal.get(key) || 0;
+      if (remaining > 0) remainingOriginal.set(key, remaining - 1);
+      return { duplicate: true, reason: remaining > 0 ? null : AMBIGUOUS_DUPLICATE_REASON };
+    }
+    const legacy = buildDuplicateKey(current);
+    if (legacyKeys.has(legacy)) {
+      const remaining = remainingLegacy.get(legacy) || 0;
+      if (remaining > 0) remainingLegacy.set(legacy, remaining - 1);
+      return { duplicate: true, reason: remaining > 0 ? null : AMBIGUOUS_DUPLICATE_REASON };
+    }
+    return { duplicate: false, reason: null };
+  };
 };
 
 const activeImportStatuses = ['new', 'duplicate', 'invalid'];
@@ -70,7 +107,7 @@ const mapImportRowToTransaction = (row: any) => ({
   amount: row.amount,
   currency: row.currency || 'KRW',
   source: row.source || 'file_import',
-  memo: row.memo || row.invalidReason || '',
+  memo: row.memo || (row.status === 'invalid' ? row.invalidReason : '') || '',
   member: row.member,
   hash: null,
   isVerified: false,
@@ -79,6 +116,7 @@ const mapImportRowToTransaction = (row: any) => ({
   importStatus: row.status,
   isInvalid: row.status === 'invalid',
   invalidReason: row.invalidReason || '',
+  duplicateReason: row.status === 'duplicate' ? row.invalidReason || '' : '',
   rowNumber: row.rowNumber,
   batchId: row.batchId,
 });
@@ -142,6 +180,7 @@ export const stageImportRows = async (rows: ParsedImportRow[], filename?: string
   const verifiedTransactions = await prisma.transaction.findMany({
     where: { isVerified: true, isDeleted: false },
     select: {
+      id: true,
       date: true,
       time: true,
       type: true,
@@ -150,7 +189,11 @@ export const stageImportRows = async (rows: ParsedImportRow[], filename?: string
       source: true,
     },
   });
-  const verifiedKeys = new Set(verifiedTransactions.map(buildDuplicateKey));
+  const originals = await prisma.importRow.findMany({
+    where: { status: 'committed', transactionId: { in: verifiedTransactions.map((item) => item.id) } },
+    select: { transactionId: true, rawData: true },
+  });
+  const classifyDuplicate = createDuplicateClassifier(verifiedTransactions, originals);
 
   const batchId = randomUUID();
   const dataToInsert = rows.map((row) => {
@@ -168,9 +211,10 @@ export const stageImportRows = async (rows: ParsedImportRow[], filename?: string
       memo: t.memo || null,
       member: (t as any).member || '미지정',
     };
+    const match = row.invalidReasons.length ? { duplicate: false, reason: null } : classifyDuplicate(row.rawData, normalized);
     const status = row.invalidReasons.length > 0
       ? 'invalid'
-      : verifiedKeys.has(buildDuplicateKey(normalized))
+      : match.duplicate
         ? 'duplicate'
         : 'new';
 
@@ -179,7 +223,7 @@ export const stageImportRows = async (rows: ParsedImportRow[], filename?: string
       batchId,
       rowNumber: row.rowNumber,
       status,
-      invalidReason: row.invalidReasons.join('; ') || null,
+      invalidReason: row.invalidReasons.join('; ') || match.reason || null,
       ...normalized,
       rawData: row.rawData,
     };
@@ -707,26 +751,37 @@ export const cleanupTransactions = async (actor?: AuditActor) => {
     const [verifiedTransactions, importRows] = await Promise.all([
       tx.transaction.findMany({
         where: { isVerified: true, isDeleted: false },
-        select: { date: true, time: true, type: true, vendor: true, amount: true, source: true },
+        select: { id: true, date: true, time: true, type: true, vendor: true, amount: true, source: true },
       }),
       tx.importRow.findMany({ where: { status: { in: ['new', 'duplicate'] } } }),
     ]);
 
-    const verifiedKeys = new Set(verifiedTransactions.map(buildDuplicateKey));
+    const originals = await tx.importRow.findMany({
+      where: { status: 'committed', transactionId: { in: verifiedTransactions.map((item) => item.id) } },
+      select: { transactionId: true, rawData: true },
+    });
+    const classifyDuplicate = createDuplicateClassifier(verifiedTransactions, originals);
     const changes = importRows
-      .map((row) => ({ ...row, nextStatus: verifiedKeys.has(buildDuplicateKey(row)) ? 'duplicate' : 'new' }))
-      .filter((row) => row.status !== row.nextStatus);
+      .map((row) => {
+        const match = classifyDuplicate(row.rawData, row);
+        return { ...row, nextStatus: match.duplicate ? 'duplicate' : 'new', nextReason: match.reason };
+      })
+      .filter((row) => row.status !== row.nextStatus || (row.invalidReason || null) !== row.nextReason);
     if (changes.length === 0) return { updatedCount: 0, deletedCount: 0, auditLogIds: [] };
 
     const batchId = randomUUID();
-    const nextDuplicateIds = changes.filter((row) => row.nextStatus === 'duplicate').map((row) => row.id);
+    const nextDuplicateIds = changes.filter((row) => row.nextStatus === 'duplicate' && !row.nextReason).map((row) => row.id);
+    const ambiguousIds = changes.filter((row) => row.nextReason).map((row) => row.id);
     const nextNewIds = changes.filter((row) => row.nextStatus === 'new').map((row) => row.id);
     await Promise.all([
       nextDuplicateIds.length > 0
-        ? tx.importRow.updateMany({ where: { id: { in: nextDuplicateIds } }, data: { status: 'duplicate' } })
+        ? tx.importRow.updateMany({ where: { id: { in: nextDuplicateIds } }, data: { status: 'duplicate', invalidReason: null } })
+        : Promise.resolve(),
+      ambiguousIds.length > 0
+        ? tx.importRow.updateMany({ where: { id: { in: ambiguousIds } }, data: { status: 'duplicate', invalidReason: AMBIGUOUS_DUPLICATE_REASON } })
         : Promise.resolve(),
       nextNewIds.length > 0
-        ? tx.importRow.updateMany({ where: { id: { in: nextNewIds } }, data: { status: 'new' } })
+        ? tx.importRow.updateMany({ where: { id: { in: nextNewIds } }, data: { status: 'new', invalidReason: null } })
         : Promise.resolve(),
     ]);
     const auditLogs = changes.map((row) => buildAuditLogData({
@@ -734,7 +789,7 @@ export const cleanupTransactions = async (actor?: AuditActor) => {
       entityId: row.id,
       action: 'update',
       beforeData: row,
-      afterData: { ...row, status: row.nextStatus },
+      afterData: { ...row, status: row.nextStatus, invalidReason: row.nextReason },
       actor,
       batchId,
     }));

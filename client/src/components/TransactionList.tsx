@@ -671,7 +671,7 @@ const TransactionList: React.FC<TransactionListProps> = ({
                     {needsCategorySelection(tx.category) && <span className="category-selection-needed">분류 선택 필요</span>}
                   </td>
                   <td title={tx.subcategory} onDoubleClick={() => applyCellFilter('subcategory', tx.subcategory)} style={{ cursor: 'pointer' }}><div style={cellEllipsisStyle}>{tx.subcategory}</div></td>
-                  <td title={tx.vendor} onDoubleClick={() => applyCellFilter('vendor', tx.vendor)} style={{ cursor: 'pointer' }}><div style={cellEllipsisStyle}>{tx.vendor}</div></td>
+                  <td title={tx.vendor} onDoubleClick={() => applyCellFilter('vendor', tx.vendor)} style={{ cursor: 'pointer' }}><div style={cellEllipsisStyle}>{tx.vendor}</div>{tx.duplicateReason && <span className="category-selection-needed">{tx.duplicateReason}</span>}</td>
                   <td style={{ textAlign: 'right', cursor: 'pointer' }} onDoubleClick={() => applyCellFilter('amount', String(tx.amount))}>{tx.amount.toLocaleString()}</td>
                   <td title={tx.source} onDoubleClick={() => applyCellFilter('source', tx.source)} style={{ cursor: 'pointer' }}><div style={cellEllipsisStyle}>{tx.source}</div></td>
                   <td title={tx.memo} onDoubleClick={() => applyCellFilter('memo', tx.memo)} style={{ cursor: 'pointer' }}><div style={cellEllipsisStyle}>{tx.memo}</div></td>
@@ -796,6 +796,7 @@ const TransactionList: React.FC<TransactionListProps> = ({
                     <strong>{tx.amount.toLocaleString()}원</strong>
                   </div>
                   <div className="mobile-card-vendor">{tx.vendor || '(내용 없음)'}</div>
+                  {tx.duplicateReason && <div className="category-selection-needed">{tx.duplicateReason}</div>}
                   <div className="mobile-card-meta">
                     {tx.category || '미분류'}{tx.subcategory ? ` · ${tx.subcategory}` : ''} · {tx.member || '미지정'}
                     {needsCategorySelection(tx.category) && <span className="category-selection-needed">분류 선택 필요</span>}

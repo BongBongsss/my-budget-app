@@ -61,7 +61,8 @@ vi.mock('../db', () => ({
 }));
 
 import prisma from '../db';
-import { cleanupTransactions, getAllTransactions, deleteTransaction, bulkAddTransactions, bulkUpdateTransactions, verifyTransactions } from './transactionService';
+import { cleanupTransactions, getAllTransactions, deleteTransaction, bulkAddTransactions, bulkUpdateTransactions, verifyTransactions, stageImportRows } from './transactionService';
+import { AMBIGUOUS_DUPLICATE_REASON } from './importDuplicateMatching';
 
 describe('TransactionService (Soft Delete Test)', () => {
   beforeEach(() => {
@@ -308,11 +309,68 @@ describe('TransactionService (Soft Delete Test)', () => {
 
     expect(tx.importRow.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ['import-row-2'] } },
-      data: { status: 'duplicate' },
+      data: { status: 'duplicate', invalidReason: null },
     });
     expect(tx.auditLog.createMany).toHaveBeenCalledWith(expect.objectContaining({
       data: [expect.objectContaining({ entityType: 'importRow', action: 'update', batchId: expect.any(String) })],
     }));
     expect(result.updatedCount).toBe(1);
+  });
+
+  it('matches original imported rows after edits and stages only the additional distinct rows as new', async () => {
+    const raw = (index: number) => ({ 날짜: '2026-11-01', 시간: '12:00', 타입: '지출', 내용: `상점 ${index}`, 금액: '1000', 화폐: 'KRW', 결제수단: '카드' });
+    const imported = Array.from({ length: 170 }, (_, i) => ({
+      rowNumber: i + 2, rawData: raw(i), invalidReasons: [],
+      transaction: { date: '2026-11-01', time: '12:00', type: 'expense', vendor: `상점 ${i}`, amount: 1000, source: '카드', category: '' },
+    })) as any;
+    (prisma.transaction.findMany as any).mockResolvedValue(Array.from({ length: 150 }, (_, i) => ({
+      id: `verified-${i}`, date: '2026-11-01', time: '12:00', type: 'expense', vendor: `수정된 상점 ${i}`, amount: 1000, source: '수정된 수단',
+    })));
+    (prisma.importRow.findMany as any).mockResolvedValue(Array.from({ length: 150 }, (_, i) => ({ transactionId: `verified-${i}`, rawData: raw(i) })));
+    const tx = { importRow: { groupBy: vi.fn().mockResolvedValue([]), updateMany: vi.fn(), createMany: vi.fn() }, importBatch: { create: vi.fn() }, auditLog: { createMany: vi.fn() }, transaction: { updateMany: vi.fn(), update: vi.fn() } };
+    (prisma.$transaction as any).mockImplementationOnce((callback: any) => callback(tx));
+
+    const result = await stageImportRows(imported, 'sample.csv');
+    expect(result).toMatchObject({ total: 170, duplicateCount: 150, newCount: 20, invalidCount: 0 });
+    expect(tx.transaction.updateMany).not.toHaveBeenCalled();
+    expect(tx.transaction.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps excess identical rows in duplicate review with a warning, without consuming a match for invalid rows', async () => {
+    const raw = { 날짜: '2026-11-01', 시간: '12:00', 타입: '지출', 내용: '상점', 금액: '1000', 화폐: 'KRW', 결제수단: '카드' };
+    const transaction = { date: '2026-11-01', time: '12:00', type: 'expense', vendor: '상점', amount: 1000, source: '카드', category: '' };
+    (prisma.transaction.findMany as any).mockResolvedValue([{ ...transaction, id: 'one' }, { ...transaction, id: 'two' }]);
+    (prisma.importRow.findMany as any).mockResolvedValue([{ transactionId: 'one', rawData: raw }, { transactionId: 'two', rawData: raw }]);
+    const tx = { importRow: { groupBy: vi.fn().mockResolvedValue([]), updateMany: vi.fn(), createMany: vi.fn() }, importBatch: { create: vi.fn() }, auditLog: { createMany: vi.fn() } };
+    (prisma.$transaction as any).mockImplementationOnce((callback: any) => callback(tx));
+    const rows = [0, 1, 2, 3].map((i) => ({ rowNumber: i + 2, rawData: raw, transaction, invalidReasons: i === 0 ? ['invalid'] : [] })) as any;
+
+    const result = await stageImportRows(rows);
+    const inserted = (tx.importRow.createMany as any).mock.calls[0][0].data;
+    expect(result).toMatchObject({ duplicateCount: 3, newCount: 0, invalidCount: 1 });
+    expect(inserted.map((row: any) => row.invalidReason)).toEqual(['invalid', null, null, AMBIGUOUS_DUPLICATE_REASON]);
+  });
+
+  it('uses current fields only for approved transactions without a usable original and excludes deleted transactions', async () => {
+    const transaction = { date: '2026-11-01', time: '12:00', type: 'expense', vendor: '상점', amount: 1000, source: '카드', category: '' };
+    const raw = { 날짜: '2026-11-01', 시간: '12:00', 타입: '지출', 내용: '상점', 금액: '1000', 화폐: 'KRW', 결제수단: '카드' };
+    (prisma.transaction.findMany as any).mockResolvedValue([{ ...transaction, id: 'legacy' }]);
+    (prisma.importRow.findMany as any).mockResolvedValue([]);
+    const tx = { importRow: { groupBy: vi.fn().mockResolvedValue([]), updateMany: vi.fn(), createMany: vi.fn() }, importBatch: { create: vi.fn() }, auditLog: { createMany: vi.fn() } };
+    (prisma.$transaction as any).mockImplementationOnce((callback: any) => callback(tx));
+    const result = await stageImportRows([{ rowNumber: 2, rawData: raw, transaction, invalidReasons: [] }] as any);
+    expect(result).toMatchObject({ duplicateCount: 1, newCount: 0 });
+    expect(prisma.transaction.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { isVerified: true, isDeleted: false } }));
+  });
+
+  it('reclassifies using immutable original data even after the approved transaction was edited', async () => {
+    const raw = { 날짜: '2026-11-01', 시간: '12:00', 타입: '지출', 내용: '원본 상점', 금액: '1000', 화폐: 'KRW', 결제수단: '카드' };
+    const staged = { id: 'pending', status: 'new', date: '2026-11-01', time: '12:00', type: 'expense', vendor: '원본 상점', amount: 1000, source: '카드', rawData: raw, invalidReason: null };
+    const findMany = vi.fn().mockResolvedValueOnce([staged]).mockResolvedValueOnce([{ transactionId: 'confirmed', rawData: raw }]);
+    const tx = { transaction: { findMany: vi.fn().mockResolvedValue([{ ...staged, id: 'confirmed', vendor: '수정된 상점' }]) }, importRow: { findMany, updateMany: vi.fn() }, auditLog: { createMany: vi.fn() } };
+    (prisma.$transaction as any).mockImplementationOnce((callback: any) => callback(tx));
+    const result = await cleanupTransactions();
+    expect(result.updatedCount).toBe(1);
+    expect(tx.importRow.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['pending'] } }, data: { status: 'duplicate', invalidReason: null } });
   });
 });
