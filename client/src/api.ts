@@ -410,7 +410,6 @@ export const addAssetType = (name: string, isLiability: boolean) => instance.pos
 export const updateAssetType = (id: string, name: string, isLiability: boolean) => instance.put<AssetType>(`/asset-types/${id}`, { name, isLiability });
 export const deleteAssetType = (id: string) => instance.delete(`/asset-types/${id}`);
 export const getAssetHistory = () => instance.get<any[]>('/assets/history');
-export const saveAssetHistory = () => instance.post('/assets/history/save');
 export const addAsset = (asset: Partial<Asset>) => instance.post<Asset>('/assets', asset);
 export const updateAsset = (id: string, asset: Partial<Asset>) => instance.put<Asset>(`/assets/${id}`, asset);
 export const deleteAsset = (id: string) => instance.delete(`/assets/${id}`);

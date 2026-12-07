@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Trash2, Edit2, Check, X, Landmark, TrendingUp, Wallet, CreditCard } from 'lucide-react';
-import { getAssets, getAssetTypes, addAsset, updateAsset, deleteAsset, getAssetHistory, saveAssetHistory, Asset, AssetType } from '../api';
+import { getAssets, getAssetTypes, addAsset, updateAsset, deleteAsset, getAssetHistory, Asset, AssetType } from '../api';
 import { Chart as ChartJS, Tooltip, Legend, CategoryScale, LinearScale, Title, PointElement, LineElement } from 'chart.js';
-import { Line } from 'react-chartjs-2';
 import ChartDataLabels from 'chartjs-plugin-datalabels';
 import EntryModal from './EntryModal';
+import { AssetHistoryRecord } from './assetYearlyHistory';
+import AssetHistoryPanel from './AssetHistoryPanel';
 
 ChartJS.register(Tooltip, Legend, ChartDataLabels, CategoryScale, LinearScale, LineElement, PointElement, Title);
 
@@ -21,7 +22,7 @@ type AssetMemberFilter = 'all' | Asset['member'];
 
 const AssetManager: React.FC<AssetManagerProps> = ({ userRole = 'viewer', isAddOpen = false, onCloseAdd, assetTypesVersion = 0, onSuccess }) => {
   const [assets, setAssets] = useState<Asset[]>([]);
-  const [history, setHistory] = useState<any[]>([]);
+  const [history, setHistory] = useState<AssetHistoryRecord[]>([]);
   const [assetTypes, setAssetTypes] = useState<AssetType[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc' | 'default'>('default');
@@ -32,7 +33,6 @@ const AssetManager: React.FC<AssetManagerProps> = ({ userRole = 'viewer', isAddO
     name: '', type: 'bank', balance: 0, member: '공동', memo: ''
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [mobileChartView, setMobileChartView] = useState<'composition' | 'trend'>('composition');
   const [expandedMobileAssetIds, setExpandedMobileAssetIds] = useState<Set<string>>(new Set());
   const [selectedAssetType, setSelectedAssetType] = useState<string | null>(null);
   const [selectedAssetMember, setSelectedAssetMember] = useState<AssetMemberFilter>('all');
@@ -163,21 +163,6 @@ const AssetManager: React.FC<AssetManagerProps> = ({ userRole = 'viewer', isAddO
     }
   };
 
-  const handleSaveHistory = async () => {
-    if (isSubmitting) return;
-    setIsSubmitting(true);
-    try {
-      await saveAssetHistory();
-      await fetchData();
-      onSuccess?.('자산 이력 저장이 완료되었습니다.');
-    } catch (err: any) {
-      console.error('Failed to save history:', err);
-      alert(`이력 저장 중 오류가 발생했습니다: ${err.message || '알 수 없는 오류'}`);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   const memberFilteredAssets = selectedAssetMember === 'all'
     ? assets
     : assets.filter((asset) => (asset.member || '공동') === selectedAssetMember);
@@ -204,15 +189,6 @@ const AssetManager: React.FC<AssetManagerProps> = ({ userRole = 'viewer', isAddO
   const visibleAssets = selectedAssetType
     ? memberFilteredAssets.filter((asset) => (assetTypeMap[asset.type] || asset.type) === selectedAssetType)
     : memberFilteredAssets;
-
-  const lineData = {
-    labels: history.map(h => h.yearMonth),
-    datasets: [
-        { label: '총 자산', data: history.map(h => h.totalAssets), borderColor: '#10b981', tension: 0.1 },
-        { label: '총 부채', data: history.map(h => h.totalLiabilities), borderColor: '#ef4444', tension: 0.1 },
-        { label: '순자산', data: history.map(h => h.netAssets), borderColor: '#3b82f6', tension: 0.1 }
-    ]
-  };
 
   return (
     <div className="animate-fadeIn max-w-7xl mx-auto">
@@ -249,7 +225,8 @@ const AssetManager: React.FC<AssetManagerProps> = ({ userRole = 'viewer', isAddO
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-6 items-start mb-8 asset-desktop-charts">
+      <div className="asset-overview-layout">
+      <div className="asset-desktop-charts asset-composition-panel">
         <div className="card-form shadow-md p-4">
             <div className="flex justify-between items-center mb-4">
                 <h3 className="text-lg font-bold" style={{ margin: 0 }}>자산 구성비</h3>
@@ -277,45 +254,10 @@ const AssetManager: React.FC<AssetManagerProps> = ({ userRole = 'viewer', isAddO
             </div>
         </div>
 
-        <div className="card-form shadow-md p-4" style={{ minHeight: '520px' }}>
-            <div className="flex justify-between items-center mb-4">
-                <h3 className="text-lg font-bold" style={{ margin: 0 }}>자산 변화 추이</h3>
-                <button onClick={handleSaveHistory} className="btn btn-primary text-xs py-1 px-3">이력 저장</button>
-            </div>
-            <div style={{ height: '420px', width: '100%' }}>
-                <Line 
-                    data={lineData} 
-                    options={{ 
-                        maintainAspectRatio: false,
-                        plugins: { 
-                            legend: { display: true, labels: { font: { size: 12 } } },
-                            datalabels: { display: false }
-                        },
-                        scales: {
-                            y: {
-                                beginAtZero: true,
-                                max: 2000000000,
-                                ticks: {
-                                    stepSize: 500000000,
-                                    font: { size: 12 },
-                                    callback: (value: any) => `${(value / 1000000000).toFixed(1)}B`
-                                }
-                            }
-                        }                    }} 
-                />
-            </div>
-        </div>
       </div>
 
-      <div className="mobile-asset-chart card-form shadow-md">
-        <div className="mobile-asset-chart-header">
-          <h3>{mobileChartView === 'composition' ? '자산 구성비' : '자산 변화 추이'}</h3>
-          <div className="mobile-asset-chart-tabs">
-            <button type="button" className={mobileChartView === 'composition' ? 'is-active' : ''} onClick={() => setMobileChartView('composition')}>구성비</button>
-            <button type="button" className={mobileChartView === 'trend' ? 'is-active' : ''} onClick={() => setMobileChartView('trend')}>변화 추이</button>
-          </div>
-        </div>
-        {mobileChartView === 'composition' ? (
+      <div className="mobile-asset-chart card-form shadow-md asset-composition-panel">
+        <div className="mobile-asset-chart-header"><h3>자산 구성비</h3></div>
           <div className="mobile-asset-composition-list">
             {sortedGroupedEntries.map(([type, value], index) => {
               const percentage = totalBalanceForPie ? (value / totalBalanceForPie) * 100 : 0;
@@ -338,21 +280,9 @@ const AssetManager: React.FC<AssetManagerProps> = ({ userRole = 'viewer', isAddO
               );
             })}
           </div>
-        ) : (
-          <>
-            {isAdmin && <button onClick={handleSaveHistory} className="btn btn-secondary mobile-history-save">이력 저장</button>}
-            <div className="mobile-asset-chart-area">
-              <Line
-                data={lineData}
-                options={{
-                  maintainAspectRatio: false,
-                  plugins: { legend: { display: true, labels: { boxWidth: 10, font: { size: 9 } } }, datalabels: { display: false } },
-                  scales: { y: { beginAtZero: true, ticks: { font: { size: 9 }, callback: (value) => `${(Number(value) / 100000000).toFixed(0)}억` } } },
-                }}
-              />
-            </div>
-          </>
-        )}
+      </div>
+
+      <AssetHistoryPanel history={history} />
       </div>
 
       {isAdmin && isAddOpen && <EntryModal title="자산 등록" onClose={onCloseAdd || (() => undefined)}><form className="card-form entry-asset-form shadow-md mb-8" onSubmit={handleAdd}>

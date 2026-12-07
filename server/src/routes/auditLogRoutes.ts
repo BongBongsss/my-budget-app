@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import { getAuditLogs, getLatestRestorableBatch, restoreAuditLogs, restoreLatestAuditBatch, restoreTransactionFromAuditLog } from '../services/auditLogService';
-import { saveAssetHistory } from '../services/assetService';
 import { asyncHandler } from '../utils/asyncHandler';
 import { BadRequestError } from '../utils/errors';
 
@@ -39,15 +38,11 @@ router.post('/restore', asyncHandler(async (req: Request, res: Response) => {
   }
 
   const result = await restoreAuditLogs(auditLogIds, getAuditActor(req));
-  if (result.restoredAsset) await saveAssetHistory();
   res.json({ success: true, count: result.count });
 }));
 
 router.post('/:id/restore', asyncHandler(async (req: Request, res: Response) => {
   const transaction = await restoreTransactionFromAuditLog(String(req.params.id), getAuditActor(req));
-  if ((transaction as any)?.type && Object.prototype.hasOwnProperty.call(transaction as any, 'balance')) {
-    await saveAssetHistory();
-  }
   res.json({ success: true, transaction });
 }));
 

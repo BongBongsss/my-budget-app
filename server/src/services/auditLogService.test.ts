@@ -189,13 +189,17 @@ describe('AuditLogService', () => {
       asset: {
         findUnique: vi.fn().mockResolvedValue(current),
         upsert: vi.fn().mockResolvedValue({ ...current, isDeleted: false }),
+        findMany: vi.fn().mockResolvedValue([{ ...current, isDeleted: false }]),
       },
+      assetType: { findMany: vi.fn().mockResolvedValue([]) },
+      assetHistory: { upsert: vi.fn().mockResolvedValue({}) },
     };
     (prisma.$transaction as any).mockImplementationOnce((callback: any) => callback(tx));
 
     await expect(restoreTransactionFromAuditLog('asset-delete', { role: 'admin' }))
       .resolves.toMatchObject({ id: current.id, isDeleted: false, member: '효' });
     expect(tx.asset.upsert).toHaveBeenCalled();
+    expect(tx.assetHistory.upsert).toHaveBeenCalledOnce();
   });
 
   it('restores an ignored import row to its previous status and writes a restore log', async () => {

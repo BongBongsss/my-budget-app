@@ -17,7 +17,8 @@ vi.mock('../db', () => ({
 }));
 
 import prisma from '../db';
-import { saveAssetHistory, updateAsset } from './assetService';
+import { addAsset, deleteAsset, updateAsset } from './assetService';
+import { saveAssetHistory } from './assetHistoryService';
 
 describe('AssetService - History Calculation', () => {
   beforeEach(() => {
@@ -39,7 +40,7 @@ describe('AssetService - History Calculation', () => {
     (prisma.asset.findMany as any).mockResolvedValue(mockAssets);
 
     // 2. 함수 실행
-    await saveAssetHistory();
+    await saveAssetHistory(prisma);
 
     // 3. 검증: (1,000,000 + 500,000) - (300,000) = 1,200,000
     expect(prisma.assetHistory.upsert).toHaveBeenCalledWith(
@@ -68,7 +69,7 @@ describe('AssetService - History Calculation', () => {
     (prisma.asset.findMany as any).mockResolvedValue(mockAssets.filter(a => !a.isDeleted));
     // 참고: 실제 service 코드에서는 findMany에서 { where: { isDeleted: false } }를 사용함
 
-    await saveAssetHistory();
+    await saveAssetHistory(prisma);
 
     expect(prisma.assetHistory.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -96,7 +97,10 @@ describe('AssetService - History Calculation', () => {
       asset: {
         findUnique: vi.fn().mockResolvedValue(before),
         update: vi.fn().mockResolvedValue({ ...before, name: 'New' }),
+        findMany: vi.fn().mockResolvedValue([]),
       },
+      assetType: { findMany: vi.fn().mockResolvedValue([]) },
+      assetHistory: { upsert: vi.fn().mockResolvedValue({}) },
       auditLog: {
         create: vi.fn().mockResolvedValue({}),
       },
@@ -126,5 +130,20 @@ describe('AssetService - History Calculation', () => {
         memo: 'memo',
       },
     });
+    expect(tx.assetHistory.upsert).toHaveBeenCalledOnce();
+  });
+
+  it('자산 추가와 삭제 시 동일 트랜잭션에서 월별 이력을 갱신한다', async () => {
+    const asset = { id: 'asset-1', name: '예금', type: 'bank', balance: 100 };
+    const tx = {
+      asset: { create: vi.fn().mockResolvedValue(asset), findUnique: vi.fn().mockResolvedValue(asset), update: vi.fn().mockResolvedValue({ ...asset, isDeleted: true }), findMany: vi.fn().mockResolvedValue([]) },
+      assetType: { findMany: vi.fn().mockResolvedValue([]) },
+      assetHistory: { upsert: vi.fn().mockResolvedValue({}) },
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
+    };
+    (prisma.$transaction as any).mockImplementation((callback: any) => callback(tx));
+    await addAsset(asset);
+    await deleteAsset(asset.id);
+    expect(tx.assetHistory.upsert).toHaveBeenCalledTimes(2);
   });
 });

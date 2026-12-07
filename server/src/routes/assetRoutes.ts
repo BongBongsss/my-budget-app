@@ -40,11 +40,6 @@ router.get('/history', asyncHandler(async (req: Request, res: Response) => {
   res.json(history);
 }));
 
-router.post('/history/save', asyncHandler(async (req: Request, res: Response) => {
-  await assetService.saveAssetHistory();
-  res.json({ success: true });
-}));
-
 router.get('/', asyncHandler(async (req: Request, res: Response) => {
   const assets = await assetService.getAllAssets();
   res.json(assets);

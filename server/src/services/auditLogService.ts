@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'util';
 import { Asset, Prisma, Transaction } from '@prisma/client';
 import prisma from '../db';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
+import { saveAssetHistory } from './assetHistoryService';
 
 export type AuditActor = {
   role?: string;
@@ -325,7 +326,9 @@ const restoreAuditLogInTransaction = async (tx: Prisma.TransactionClient, auditL
 export const restoreTransactionFromAuditLog = async (auditLogId: string, actor: AuditActor) => {
   return prisma.$transaction(async (tx) => {
     const auditLog = await tx.auditLog.findUnique({ where: { id: auditLogId } });
-    return restoreAuditLogInTransaction(tx, auditLog, actor);
+    const restored = await restoreAuditLogInTransaction(tx, auditLog, actor);
+    if (auditLog?.entityType === 'asset') await saveAssetHistory(tx);
+    return restored;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 };
 
@@ -343,6 +346,8 @@ export const restoreAuditLogs = async (auditLogIds: string[], actor: AuditActor)
       restored.push(await restoreAuditLogInTransaction(tx, logsById.get(id), actor));
     }
 
+    if (auditLogs.some((log) => log.entityType === 'asset')) await saveAssetHistory(tx);
+
     return {
       count: restored.length,
       restoredAsset: auditLogs.some((log) => log.entityType === 'asset'),
@@ -359,6 +364,7 @@ export const restoreLatestAuditBatch = async (actor: AuditActor) => {
       orderBy: { createdAt: 'desc' },
     });
     for (const log of logs) await restoreAuditLogInTransaction(tx, log, actor);
+    if (logs.some(log => log.entityType === 'asset')) await saveAssetHistory(tx);
     return { count: logs.length };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 };
